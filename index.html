@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#183b2c">
+  <meta name="description" content="A private, shared greenhouse work log for recording daily activities, trials, water changes and observations.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Greenhouse Log">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
+  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+  <title>Greenhouse Work Log</title>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Greenhouse Work Log home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" role="img"><path d="M20 33V17M20 23C10 22 7 15 8 8c8-1 15 3 15 12M20 27c1-8 7-13 15-13 1 8-4 14-15 16"/><path d="M5 34h30"/></svg>
+        </span>
+        <span class="brand-copy"><strong>Greenhouse</strong><small>WORK LOG</small></span>
+      </a>
+      <div class="topbar-right">
+        <span id="syncStatus" class="sync-status"><span class="status-dot"></span><span id="syncLabel">Private team log</span></span>
+        <button id="changePasswordBtn" class="button button-quiet button-small" type="button" hidden>Password</button>
+        <button id="signOutBtn" class="button button-quiet button-small" type="button" hidden>Sign out</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="configNotice" class="notice notice-warm" hidden>
+        <div class="notice-icon" aria-hidden="true">⚙</div>
+        <div><strong>One-time connection setup needed</strong><p>Add your Supabase project URL and publishable key to <code>config.js</code>, then follow <code>README.md</code>. Your records are not stored in this public website.</p></div>
+      </section>
+
+      <section id="loginView" class="login-layout" hidden>
+        <div class="login-intro">
+          <span class="eyebrow">ONE SHARED PLACE FOR THE TEAM</span>
+          <h1>Keep every greenhouse activity<br><em>in one clear record.</em></h1>
+          <p>Record what happened, where it happened and when. Find it again in seconds, whether you are in the greenhouse or at your desk.</p>
+          <div class="feature-list">
+            <div><span class="feature-icon">⌕</span><span><b>Search everything</b><small>Find entries by date, week, bay, unit or any note.</small></span></div>
+            <div><span class="feature-icon">↗</span><span><b>Shared with colleagues</b><small>One team log, updated across devices.</small></span></div>
+            <div><span class="feature-icon">▤</span><span><b>Works like an app</b><small>Install it on phones or open it on a computer.</small></span></div>
+          </div>
+        </div>
+        <div class="login-card">
+          <div class="card-kicker">TEAM ACCESS</div>
+          <h2>Welcome back</h2>
+          <p class="muted">Sign in with the email invitation from your team administrator.</p>
+          <form id="loginForm" autocomplete="on">
+            <label for="loginEmail">Email address</label>
+            <input id="loginEmail" name="email" type="email" autocomplete="username" placeholder="you@company.com" required>
+            <label for="loginPassword">Password</label>
+            <input id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="Your password" required>
+            <button class="button button-primary button-full" type="submit">Sign in <span aria-hidden="true">→</span></button>
+          </form>
+          <button id="forgotPasswordBtn" class="text-button" type="button">Forgot password?</button>
+          <p id="loginMessage" class="form-message" role="status" aria-live="polite"></p>
+          <div class="private-note"><span aria-hidden="true">🔒</span> Private team access. New accounts are created by invitation only.</div>
+        </div>
+      </section>
+
+      <section id="appView" hidden>
+        <div class="welcome-row">
+          <div>
+            <span class="eyebrow">GREENHOUSE OPERATIONS</span>
+            <h1>Work log<span class="title-period">.</span></h1>
+            <p class="welcome-subtitle">A shared history of what happened, where and when.</p>
+          </div>
+          <button id="addEntryBtn" class="button button-primary add-main" type="button"><span class="plus">＋</span> Add an entry</button>
+        </div>
+
+        <section class="stats-grid" aria-label="Log overview">
+          <article class="stat-card"><span class="stat-label">TOTAL ENTRIES</span><strong id="statTotal">—</strong><small>Across the team log</small></article>
+          <article class="stat-card"><span class="stat-label">THIS WEEK</span><strong id="statWeek">—</strong><small id="statWeekLabel">Current calendar week</small></article>
+          <article class="stat-card"><span class="stat-label">PLACES RECORDED</span><strong id="statPlaces">—</strong><small>Unique bays, units and areas</small></article>
+        </section>
+
+        <section class="records-panel">
+          <div class="records-heading">
+            <div><h2>Team records</h2><p class="muted">Search the full log or narrow it by period.</p></div>
+            <button id="exportBtn" class="button button-outline" type="button"><span aria-hidden="true">↓</span> Export CSV</button>
+          </div>
+          <div class="toolbar">
+            <div class="search-wrap">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input id="searchInput" type="search" placeholder="Search a word, number, date, week, Bay 5…" autocomplete="off" aria-label="Search all records">
+              <kbd>⌘ K</kbd>
+            </div>
+            <label class="period-select-label" for="periodFilter">Show</label>
+            <select id="periodFilter" class="period-select" aria-label="Filter by period">
+              <option value="all">All records</option>
+              <option value="week">This week</option>
+              <option value="month">This month</option>
+              <option value="year">This year</option>
+            </select>
+          </div>
+          <div class="result-line"><span id="resultCount">Loading records…</span><span class="live-legend"><i></i> Shared live log</span></div>
+          <div id="recordsList" class="records-list" aria-live="polite"></div>
+          <div id="emptyState" class="empty-state" hidden>
+            <div class="empty-illustration" aria-hidden="true">✳</div>
+            <h3 id="emptyTitle">No entries yet</h3>
+            <p id="emptyText">Add the first greenhouse activity to start your shared record.</p>
+            <button id="emptyAddBtn" class="button button-primary" type="button">＋ Add first entry</button>
+          </div>
+          <div id="loadError" class="error-panel" hidden></div>
+        </section>
+        <footer class="app-footer"><span>Greenhouse Work Log</span><span>Private team workspace · <span id="signedInAs"></span></span></footer>
+      </section>
+    </main>
+  </div>
+
+  <div id="entryModal" class="modal-backdrop" hidden>
+    <section class="entry-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-heading">
+        <div><span class="eyebrow">GREENHOUSE RECORD</span><h2 id="modalTitle">Add an entry</h2></div>
+        <button id="closeModalBtn" class="icon-button" type="button" aria-label="Close">×</button>
+      </div>
+      <form id="entryForm">
+        <input id="entryId" type="hidden">
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="entryDate">Date <span class="required-mark">*</span></label>
+            <input id="entryDate" type="date" required>
+          </div>
+          <div class="form-field week-field">
+            <label>Calendar week</label>
+            <div class="week-preview"><strong id="weekNumberPreview">KW —</strong><span id="weekYearPreview">ISO week</span></div>
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="entryPlace">Place <span class="required-mark">*</span></label>
+          <input id="entryPlace" type="text" maxlength="100" placeholder="e.g. Bay 5, Bay 11, Unit 1, House 2" required>
+          <small>Enter the bay, unit, house, gutter or other location.</small>
+        </div>
+        <div class="form-field">
+          <label for="entryDetails">What happened? <span class="required-mark">*</span></label>
+          <textarea id="entryDetails" rows="5" maxlength="5000" placeholder="Describe the activity, change, trial, observation or result…" required></textarea>
+          <small>Include measurements, product names, settings or observations. Search will look inside this text too.</small>
+        </div>
+        <p id="entryMessage" class="form-message" role="status" aria-live="polite"></p>
+        <div class="modal-actions"><button id="cancelModalBtn" class="button button-outline" type="button">Cancel</button><button id="saveEntryBtn" class="button button-primary" type="submit">Save entry <span aria-hidden="true">→</span></button></div>
+      </form>
+    </section>
+  </div>
+
+  <div id="passwordModal" class="modal-backdrop" hidden>
+    <section class="entry-modal password-modal" role="dialog" aria-modal="true" aria-labelledby="passwordModalTitle">
+      <div class="modal-heading"><div><span class="eyebrow">ACCOUNT SECURITY</span><h2 id="passwordModalTitle">Set a new password</h2></div><button id="closePasswordModalBtn" class="icon-button" type="button" aria-label="Close">×</button></div>
+      <form id="passwordForm"><div class="form-field"><label for="newPassword">New password</label><input id="newPassword" type="password" minlength="8" autocomplete="new-password" required><small>Use at least 8 characters.</small></div><div class="form-field"><label for="confirmPassword">Confirm password</label><input id="confirmPassword" type="password" minlength="8" autocomplete="new-password" required></div><p id="passwordMessage" class="form-message" role="status"></p><div class="modal-actions"><button id="cancelPasswordBtn" class="button button-outline" type="button">Cancel</button><button class="button button-primary" type="submit">Update password</button></div></form>
+    </section>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="./config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>

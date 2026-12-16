@@ -17,6 +17,11 @@
   let toastTimer = null;
   let modalReturnFocus = null;
   let passwordPromptShown = false;
+  let viewMode = 'timeline';
+  let calendarMonth = localToday().slice(0, 7);
+  let selectedDay = '';
+  let loading = false;
+  let loadFailed = false;
   const PAGE_SIZE = 500;
 
   function setSyncStatus(label, offline = false) {
@@ -113,8 +118,12 @@
 
   async function loadEntries(showSpinner = false) {
     if (!db || !currentUser) return;
+    const userId = currentUser.id;
+    loading = true;
+    loadFailed = false;
     if (showSpinner) $('resultCount').textContent = 'Loading records…';
     $('loadError').hidden = true;
+    $('emptyState').hidden = true;
     try {
       let all = [];
       let from = 0;
@@ -130,10 +139,15 @@
         if (!data || data.length < PAGE_SIZE || all.length >= 20000) break;
         from += PAGE_SIZE;
       }
+      if (currentUser?.id !== userId) return;
       entries = all;
+      loading = false;
       renderRecords();
       renderStats();
     } catch (error) {
+      if (currentUser?.id !== userId) return;
+      loading = false;
+      loadFailed = true;
       console.error('Could not load work log:', error);
       $('loadError').hidden = false;
       $('loadError').textContent = `Could not load records. ${error.message || 'Check your internet connection and database permissions.'}`;
@@ -167,6 +181,10 @@
 
   function passesPeriod(entry, filter) {
     if (filter === 'all') return true;
+    if (filter === 'custom') {
+      const from = $('dateFrom').value, to = $('dateTo').value;
+      return (!from || entry.work_date >= from) && (!to || entry.work_date <= to);
+    }
     const date = dateFromISO(entry.work_date);
     if (!date) return false;
     const now = new Date();
@@ -180,52 +198,196 @@
     return true;
   }
 
-  function getVisibleEntries() {
+  function weekKey(date) {
+    const w = isoWeekFromDate(date);
+    return w ? `${w.year}-W${String(w.week).padStart(2, '0')}` : '';
+  }
+
+  function placeKey(place) { return String(place ?? '').trim().toLowerCase(); }
+
+  function refreshOptions(select, options, allLabel) {
+    const selected = select.value || 'all';
+    const oldLabel = select.selectedOptions[0]?.textContent || selected;
+    select.replaceChildren(new Option(allLabel, 'all'));
+    for (const [value, label] of options) select.add(new Option(label, value));
+    if (selected !== 'all' && !options.some(([value]) => value === selected)) {
+      select.add(new Option(oldLabel, selected));
+    }
+    select.value = selected;
+  }
+
+  function updateFilterOptions() {
+    const weeks = new Set(entries.map(entry => weekKey(entry.work_date)).filter(Boolean));
+    const places = new Map();
+    for (const e of entries) if (placeKey(e.place) && !places.has(placeKey(e.place))) places.set(placeKey(e.place), e.place.trim());
+    refreshOptions($('weekFilter'), [...weeks].sort().reverse().map(key => {
+      const [year, week] = key.split('-W'); return [key, `KW ${week} · ${year}`];
+    }), 'All weeks');
+    refreshOptions($('placeFilter'), [...places].sort((a,b) => a[1].localeCompare(b[1], undefined, {numeric:true})).map(([key,label]) => ['place:' + key,label]), 'All places');
+  }
+
+  function getFilteredEntries() {
     const raw = $('searchInput').value.trim().toLowerCase();
     const terms = raw.split(/\s+/).filter(Boolean);
     const period = $('periodFilter').value;
-    return entries.filter((entry) => {
+    const place = $('placeFilter').value;
+    const week = $('weekFilter').value;
+    const order = $('sortFilter').value === 'oldest' ? 1 : -1;
+    return entries.filter(entry => {
       if (!passesPeriod(entry, period)) return false;
-      if (!terms.length) return true;
-      const haystack = makeSearchHaystack(entry);
-      return terms.every((term) => haystack.includes(term));
-    });
+      if (week !== 'all' && weekKey(entry.work_date) !== week) return false;
+      if (place !== 'all' && 'place:' + placeKey(entry.place) !== place) return false;
+      return !terms.length || terms.every(term => makeSearchHaystack(entry).includes(term));
+    }).sort((a,b) => order * String(a.work_date).localeCompare(String(b.work_date)) || order * String(a.created_at).localeCompare(String(b.created_at)));
+  }
+
+  function getVisibleEntries(filtered = getFilteredEntries()) {
+    if (viewMode !== 'calendar') return filtered;
+    return filtered.filter(e => e.work_date.slice(0,7) === calendarMonth && (!selectedDay || e.work_date === selectedDay));
   }
 
   function highlightDetails(details, search) {
-    const safe = escapeHtml(details);
-    const words = search.trim().split(/\s+/).filter((word) => word.length > 1).slice(0, 5);
-    if (!words.length) return safe;
-    const pattern = new RegExp(`(${words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'ig');
-    return safe.replace(pattern, '<mark>$1</mark>');
+    const original = String(details ?? '');
+    const words = search.trim().split(/\s+/).filter(word => word.length > 1).slice(0, 8);
+    if (!words.length) return escapeHtml(original);
+    const pattern = new RegExp(`(${words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'ig');
+    return original.split(pattern).map((part,i) => i % 2 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)).join('');
+  }
+
+  function formatMonth(key) {
+    return new Intl.DateTimeFormat('en-GB', {month:'long',year:'numeric'}).format(dateFromISO(key + '-01'));
+  }
+
+  function syncFilterControls() {
+    const extra = Number($('weekFilter').value !== 'all') + Number($('placeFilter').value !== 'all') + Number($('sortFilter').value !== 'newest');
+    $('filterCount').hidden = extra === 0;
+    $('filterCount').textContent = extra;
+    $('rangeFilters').hidden = $('periodFilter').value !== 'custom';
+    $('rangeMessage').hidden = !($('periodFilter').value === 'custom' && $('dateFrom').value && $('dateTo').value && $('dateFrom').value > $('dateTo').value);
+    $('clearFiltersBtn').hidden = !(extra || $('periodFilter').value !== 'all' || $('searchInput').value.trim() || selectedDay);
+    $('timelineBtn').setAttribute('aria-pressed', String(viewMode === 'timeline'));
+    $('calendarBtn').setAttribute('aria-pressed', String(viewMode === 'calendar'));
+    $('calendarPanel').hidden = viewMode !== 'calendar';
+  }
+
+  function resetFilters() {
+    for (const id of ['searchInput','dateFrom','dateTo']) $(id).value = '';
+    for (const id of ['periodFilter','weekFilter','placeFilter']) $(id).value = 'all';
+    $('sortFilter').value = 'newest';
+    selectedDay = '';
+    renderRecords();
+  }
+
+  function filterChanged() {
+    if (viewMode === 'calendar') {
+      const matching = getFilteredEntries();
+      if (matching.length && !matching.some(e => e.work_date.startsWith(calendarMonth))) {
+        calendarMonth = matching[0].work_date.slice(0,7);
+        selectedDay = '';
+      } else if (selectedDay && !matching.some(e => e.work_date === selectedDay)) {
+        selectedDay = '';
+      }
+    }
+    renderRecords();
+  }
+
+  function setView(mode) {
+    if (mode === viewMode) return;
+    viewMode = mode;
+    selectedDay = '';
+    if (mode === 'calendar') {
+      const matching = getFilteredEntries();
+      const currentMonth = localToday().slice(0,7);
+      calendarMonth = matching.some(e => e.work_date.startsWith(currentMonth)) ? currentMonth : (matching[0]?.work_date.slice(0,7) || currentMonth);
+    }
+    renderRecords();
+  }
+
+  function moveMonth(delta) {
+    const [year,month] = calendarMonth.split('-').map(Number);
+    const d = new Date(year, month - 1 + delta, 1, 12);
+    calendarMonth = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+    selectedDay = '';
+    renderRecords();
+  }
+
+  function renderCalendar(filtered) {
+    if (viewMode !== 'calendar') return;
+    const month = calendarMonth;
+    const monthEntries = filtered.filter(e => e.work_date.startsWith(month));
+    const days = new Map();
+    for (const e of monthEntries) {
+      if (!days.has(e.work_date)) days.set(e.work_date, []);
+      days.get(e.work_date).push(e);
+    }
+    const [year, m] = month.split('-').map(Number);
+    const offset = (new Date(year,m-1,1,12).getDay()+6)%7;
+    const dayCount = new Date(year,m,0,12).getDate();
+    const today = localToday();
+    let html = '<div class="calendar-blank" aria-hidden="true"></div>'.repeat(offset);
+    for (let d=1; d<=dayCount; d++) {
+      const key = `${month}-${String(d).padStart(2,'0')}`;
+      const list = days.get(key) || [];
+      const count = list.length;
+      const label = `${formatDate(key)}, ${count} ${count === 1 ? 'entry' : 'entries'}`;
+      html += `<button type="button" class="calendar-day${count?' has-records':''}${key===today?' is-today':''}" data-day="${key}" aria-label="${escapeHtml(label)}" aria-pressed="${selectedDay===key}"><span class="calendar-number">${d}</span>${count?`<span class="calendar-count">${count} ${count===1?'entry':'entries'}</span><span class="calendar-preview">${escapeHtml(list[0].details)}</span>`:''}</button>`;
+    }
+    html += '<div class="calendar-blank" aria-hidden="true"></div>'.repeat((7-(offset+dayCount)%7)%7);
+    $('calendarTitle').textContent = formatMonth(month);
+    $('calendarGrid').innerHTML = html;
+    $('calendarSelection').textContent = selectedDay ? `Showing ${formatDate(selectedDay)}` : `Showing all matching entries in ${formatMonth(month)}`;
+    $('clearDayBtn').hidden = !selectedDay;
+  }
+
+  function recordCard(entry, query) {
+    const author = entry.created_by === currentUser?.id ? 'Added by you' : 'Added by team';
+    return `<article class="record-card" data-id="${escapeHtml(entry.id)}">
+      <div class="record-details">${highlightDetails(entry.details, query)}</div>
+      <div class="record-bottom">
+        <div class="record-location"><strong>Place:</strong><span class="record-place">${escapeHtml(entry.place)}</span></div>
+        <div class="record-meta"><span class="author-chip">${author} · ${escapeHtml(formatUpdated(entry.created_at))}</span>
+        <button class="record-action edit-entry" type="button" aria-label="Edit entry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l5-1 12-12-5-5L4 14z"/></svg> Edit</button>
+        <button class="record-action delete-entry" type="button" aria-label="Delete entry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6"/></svg> Delete</button></div>
+      </div>
+    </article>`;
   }
 
   function renderRecords() {
-    const visible = getVisibleEntries();
+    updateFilterOptions();
+    syncFilterControls();
+    const filtered = getFilteredEntries();
+    const visible = getVisibleEntries(filtered);
     const list = $('recordsList');
-    $('resultCount').textContent = `${visible.length} ${visible.length === 1 ? 'entry' : 'entries'}${visible.length !== entries.length ? ` · ${entries.length} total` : ''}`;
-    $('emptyState').hidden = visible.length > 0;
+    renderCalendar(filtered);
+    $('resultCount').textContent = loading ? 'Loading records…' : loadFailed ? 'Records could not be loaded' : `${visible.length} ${visible.length === 1 ? 'entry' : 'entries'}${visible.length !== entries.length ? ` · ${entries.length} total` : ''}`;
+    $('emptyState').hidden = visible.length > 0 || loading || loadFailed;
     list.hidden = visible.length === 0;
     if (visible.length === 0) {
-      const hasSearch = $('searchInput').value.trim() || $('periodFilter').value !== 'all';
-      $('emptyTitle').textContent = hasSearch ? 'No matching records' : 'No entries yet';
-      $('emptyText').textContent = hasSearch ? 'Try another word, number, date or period.' : 'Add the first greenhouse activity to start your shared record.';
+      list.replaceChildren();
+      const hasSearch = Boolean($('searchInput').value.trim() || $('periodFilter').value !== 'all' || $('weekFilter').value !== 'all' || $('placeFilter').value !== 'all');
+      $('emptyTitle').textContent = hasSearch || viewMode === 'calendar' ? 'No matching entries' : 'No entries yet';
+      $('emptyText').textContent = hasSearch ? 'Try another search or clear the filters.' : viewMode === 'calendar' ? 'No activities recorded in this period.' : 'Add your first greenhouse activity.';
       $('emptyAddBtn').hidden = hasSearch;
       return;
     }
-
     const query = $('searchInput').value;
-    list.innerHTML = visible.map((entry) => {
-      const iso = isoWeekFromDate(entry.work_date);
-      const author = entry.created_by === currentUser?.id ? 'Added by you' : 'Added by team';
-      return `<article class="record-card" data-id="${escapeHtml(entry.id)}">
-        <div class="record-date">${escapeHtml(formatDate(entry.work_date))}<small>${escapeHtml(formatUpdated(entry.created_at))}</small></div>
-        <div><span class="week-badge">${iso ? `KW ${iso.week} · ${iso.year}` : `KW ${escapeHtml(entry.week_number)}`}</span></div>
-        <div class="record-place">${escapeHtml(entry.place)}</div>
-        <div class="record-details">${highlightDetails(entry.details, query)}</div>
-        <div class="record-meta"><span class="author-chip">${author}</span><button class="icon-button edit-entry" type="button" title="Edit entry" aria-label="Edit entry">✎</button><button class="icon-button delete delete-entry" type="button" title="Delete entry" aria-label="Delete entry">×</button></div>
-      </article>`;
-    }).join('');
+    const groups = new Map();
+    for (const entry of visible) {
+      if (!groups.has(entry.work_date)) groups.set(entry.work_date, []);
+      groups.get(entry.work_date).push(entry);
+    }
+    let month = '', html = '';
+    for (const [date, records] of groups) {
+      const nextMonth = date.slice(0,7);
+      if (month !== nextMonth) {
+        month = nextMonth;
+        html += `<h2 class="month-heading">${escapeHtml(formatMonth(month))}</h2>`;
+      }
+      const week = isoWeekFromDate(date);
+      const weekday = new Intl.DateTimeFormat('en-GB',{weekday:'long'}).format(dateFromISO(date));
+      html += `<section class="day-group" aria-label="${escapeHtml(formatDate(date))}"><div class="day-heading"><h3>${escapeHtml(formatDate(date,{year:false}))}</h3><span class="day-weekday">${weekday}${date===localToday()?' · Today':''}</span><span class="week-badge">${week?`KW ${week.week} · ${week.year}`:''}</span></div><div class="day-entries">${records.map(e => recordCard(e,query)).join('')}</div></section>`;
+    }
+    list.innerHTML = html;
   }
 
   function renderStats() {
@@ -245,7 +407,7 @@
     modalReturnFocus = document.activeElement;
     $('entryForm').reset();
     $('entryId').value = entry?.id || '';
-    $('entryDate').value = entry?.work_date || localToday();
+    $('entryDate').value = entry?.work_date || (viewMode === 'calendar' && selectedDay) || localToday();
     $('entryPlace').value = entry?.place || '';
     $('entryDetails').value = entry?.details || '';
     $('modalTitle').textContent = entry ? 'Edit entry' : 'Add an entry';
@@ -290,6 +452,8 @@
       }
       if (result.error) throw result.error;
       upsertEntry(result.data);
+      if (!id && viewMode === 'calendar') { calendarMonth = payload.work_date.slice(0,7); if (selectedDay) selectedDay = payload.work_date; }
+      if (!id && !getVisibleEntries().some(e => e.id === result.data.id)) resetFilters();
       renderRecords();
       renderStats();
       closeEntryModal();
@@ -314,8 +478,9 @@
     const entry = entries.find((item) => item.id === id);
     if (!entry || !window.confirm(`Delete this shared entry from ${formatDate(entry.work_date)} at ${entry.place}? This cannot be undone.`)) return;
     try {
-      const { error } = await db.from('work_log_entries').delete().eq('id', id);
+      const { data, error } = await db.from('work_log_entries').delete().eq('id', id).select('id');
       if (error) throw error;
+      if (!data?.length) throw new Error('No entry was deleted. Refresh the log and check your permissions.');
       entries = entries.filter((item) => item.id !== id);
       renderRecords();
       renderStats();
@@ -341,7 +506,8 @@
       entry.created_at
     ]);
     const csv = [headers, ...rows].map((row) => row.map((value) => {
-      const text = String(value ?? '');
+      const raw = String(value ?? '');
+      const text = /^[\s]*[=+@-]/.test(raw) || /^[\t\r\n]/.test(raw) ? "'" + raw : raw;
       return `"${text.replace(/"/g, '""')}"`;
     }).join(';')).join('\r\n');
     const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -463,8 +629,29 @@
     $('entryModal').addEventListener('click', (event) => { if (event.target === $('entryModal')) closeEntryModal(); });
     $('entryForm').addEventListener('submit', saveEntry);
     $('entryDate').addEventListener('change', updateWeekPreview);
-    $('searchInput').addEventListener('input', renderRecords);
-    $('periodFilter').addEventListener('change', renderRecords);
+    $('searchInput').addEventListener('input', filterChanged);
+    $('periodFilter').addEventListener('change', filterChanged);
+    for (const id of ['dateFrom','dateTo','weekFilter','placeFilter','sortFilter']) $(id).addEventListener('change', filterChanged);
+    $('moreFiltersBtn').addEventListener('click', () => {
+      const opening = $('advancedFilters').hidden;
+      $('advancedFilters').hidden = !opening;
+      $('moreFiltersBtn').setAttribute('aria-expanded', String(opening));
+    });
+    $('clearFiltersBtn').addEventListener('click', resetFilters);
+    $('timelineBtn').addEventListener('click', () => setView('timeline'));
+    $('calendarBtn').addEventListener('click', () => setView('calendar'));
+    $('prevMonthBtn').addEventListener('click', () => moveMonth(-1));
+    $('nextMonthBtn').addEventListener('click', () => moveMonth(1));
+    $('todayMonthBtn').addEventListener('click', () => { calendarMonth = localToday().slice(0,7); selectedDay = ''; renderRecords(); });
+    $('clearDayBtn').addEventListener('click', () => { selectedDay = ''; renderRecords(); });
+    $('calendarGrid').addEventListener('click', event => {
+      const day = event.target.closest('[data-day]');
+      if (!day) return;
+      const key = day.dataset.day;
+      selectedDay = selectedDay === key ? '' : key;
+      renderRecords();
+      $('calendarGrid').querySelector(`[data-day="${key}"]`)?.focus();
+    });
     $('exportBtn').addEventListener('click', exportCSV);
     $('recordsList').addEventListener('click', (event) => {
       const card = event.target.closest('.record-card');
@@ -507,8 +694,11 @@
 
   async function init() {
     wireEvents();
+    const today = localToday();
+    const week = isoWeekFromDate(today);
+    $('journalToday').textContent = `${new Intl.DateTimeFormat('en-GB', {weekday:'long', day:'numeric', month:'long', year:'numeric'}).format(dateFromISO(today))} · KW ${week.week}`;
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js').catch((error) => console.warn('PWA service worker registration failed:', error));
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch((error) => console.warn('PWA service worker registration failed:', error));
     }
 
     if (!configured) {
@@ -539,6 +729,11 @@
       // Do not call database queries while Supabase is still processing its auth lock.
       // Also avoid reloading the full log on every token refresh.
       if (nextUserId && nextUserId !== previousUserId) {
+        entries = [];
+        loading = true;
+        loadFailed = false;
+        resetFilters();
+        renderStats();
         setSyncStatus('Connecting to shared log');
         setTimeout(() => {
           if (currentUser?.id !== nextUserId) return;
@@ -549,6 +744,10 @@
       } else if (!nextUserId && previousUserId) {
         passwordPromptShown = false;
         entries = [];
+        loading = false;
+        loadFailed = false;
+        viewMode = 'timeline';
+        resetFilters();
         if (realtimeChannel) db.removeChannel(realtimeChannel);
         realtimeChannel = null;
         renderRecords();

@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
   <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=2">
   <title>Greenhouse Work Log</title>
 </head>
 <body>
@@ -65,49 +65,74 @@
       </section>
 
       <section id="appView" hidden>
-        <div class="welcome-row">
-          <div>
-            <span class="eyebrow">GREENHOUSE OPERATIONS</span>
-            <h1>Work log<span class="title-period">.</span></h1>
-            <p class="welcome-subtitle">A shared history of what happened, where and when.</p>
-          </div>
-          <button id="addEntryBtn" class="button button-primary add-main" type="button"><span class="plus">＋</span> Add an entry</button>
+        <div class="journal-heading">
+          <div><h1>Work log</h1><p id="journalToday" class="journal-today"></p></div>
+          <button id="addEntryBtn" class="button button-primary add-main" type="button"><span class="plus">＋</span> Add entry</button>
         </div>
 
-        <section class="stats-grid" aria-label="Log overview">
-          <article class="stat-card"><span class="stat-label">TOTAL ENTRIES</span><strong id="statTotal">—</strong><small>Across the team log</small></article>
-          <article class="stat-card"><span class="stat-label">THIS WEEK</span><strong id="statWeek">—</strong><small id="statWeekLabel">Current calendar week</small></article>
-          <article class="stat-card"><span class="stat-label">PLACES RECORDED</span><strong id="statPlaces">—</strong><small>Unique bays, units and areas</small></article>
+        <section class="journal" aria-label="Team records">
+          <div class="journal-controls">
+            <div class="journal-toolbar">
+              <div class="search-wrap">
+                <svg class="journal-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4 4" stroke-linecap="round"/></svg>
+                <input id="searchInput" type="search" placeholder="Search activities, places, dates…" autocomplete="off" aria-label="Search all records">
+              </div>
+              <select id="periodFilter" class="journal-select" aria-label="Filter by period">
+                <option value="all">All dates</option>
+                <option value="week">This week</option>
+                <option value="month">This month</option>
+                <option value="year">This year</option>
+                <option value="custom">Date range</option>
+              </select>
+              <button id="moreFiltersBtn" class="button button-outline" type="button" aria-expanded="false" aria-controls="advancedFilters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg> Filters<span id="filterCount" class="filter-count" hidden></span></button>
+              <button id="exportBtn" class="button button-outline" type="button" title="Export displayed entries as CSV"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg><span>Export CSV</span></button>
+            </div>
+            <div id="rangeFilters" class="range-filters" hidden>
+              <div><label for="dateFrom">From</label><input id="dateFrom" type="date"></div>
+              <div><label for="dateTo">To</label><input id="dateTo" type="date"></div>
+              <p id="rangeMessage" class="range-message" role="status" hidden>Choose an end date on or after the start date.</p>
+            </div>
+            <div id="advancedFilters" class="advanced-filters" hidden>
+              <div><label for="weekFilter">Calendar week</label><select id="weekFilter"><option value="all">All weeks</option></select></div>
+              <div><label for="placeFilter">Place</label><select id="placeFilter"><option value="all">All places</option></select></div>
+              <div><label for="sortFilter">Sort by date</label><select id="sortFilter"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></div>
+            </div>
+            <div class="journal-viewbar">
+              <div class="view-switch" role="group" aria-label="Record view">
+                <button id="timelineBtn" type="button" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h12M8 12h12M8 19h12M4 5h.01M4 12h.01M4 19h.01"/></svg> Timeline</button>
+                <button id="calendarBtn" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg> Calendar</button>
+              </div>
+              <button id="clearFiltersBtn" class="text-button reset-filters" type="button" hidden>Clear filters</button>
+            </div>
+          </div>
+
+          <section id="calendarPanel" class="calendar-panel" aria-label="Monthly calendar" hidden>
+            <div class="calendar-header">
+              <h2 id="calendarTitle"></h2>
+              <div class="calendar-nav"><button id="prevMonthBtn" class="icon-button" type="button" aria-label="Previous month">‹</button><button id="todayMonthBtn" class="button button-outline" type="button">Today</button><button id="nextMonthBtn" class="icon-button" type="button" aria-label="Next month">›</button></div>
+            </div>
+            <div class="calendar-weekdays" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+            <div id="calendarGrid" class="calendar-grid"></div>
+            <div class="calendar-selection"><span id="calendarSelection"></span><button id="clearDayBtn" class="text-button" type="button" hidden>Show whole month</button></div>
+          </section>
+
+          <div class="result-line"><span id="resultCount" role="status">Loading records…</span></div>
+          <div id="loadError" class="error-panel" hidden></div>
+          <div id="recordsList" class="records-list"></div>
+          <div id="emptyState" class="empty-state" hidden>
+            <h3 id="emptyTitle">No entries yet</h3>
+            <p id="emptyText">Add your first greenhouse activity.</p>
+            <button id="emptyAddBtn" class="button button-primary" type="button">＋ Add entry</button>
+          </div>
         </section>
 
-        <section class="records-panel">
-          <div class="records-heading">
-            <div><h2>Team records</h2><p class="muted">Search the full log or narrow it by period.</p></div>
-            <button id="exportBtn" class="button button-outline" type="button"><span aria-hidden="true">↓</span> Export CSV</button>
+        <section class="journal-summary" aria-label="Log overview">
+          <h2>Log overview</h2>
+          <div class="stats-grid">
+            <article class="stat-card"><span class="stat-label">TOTAL ENTRIES</span><strong id="statTotal">—</strong><small>Across the team log</small></article>
+            <article class="stat-card"><span class="stat-label">THIS WEEK</span><strong id="statWeek">—</strong><small id="statWeekLabel">Current calendar week</small></article>
+            <article class="stat-card"><span class="stat-label">PLACES RECORDED</span><strong id="statPlaces">—</strong><small>Unique bays, units and areas</small></article>
           </div>
-          <div class="toolbar">
-            <div class="search-wrap">
-              <span class="search-icon" aria-hidden="true">⌕</span>
-              <input id="searchInput" type="search" placeholder="Search a word, number, date, week, Bay 5…" autocomplete="off" aria-label="Search all records">
-              <kbd>⌘ K</kbd>
-            </div>
-            <label class="period-select-label" for="periodFilter">Show</label>
-            <select id="periodFilter" class="period-select" aria-label="Filter by period">
-              <option value="all">All records</option>
-              <option value="week">This week</option>
-              <option value="month">This month</option>
-              <option value="year">This year</option>
-            </select>
-          </div>
-          <div class="result-line"><span id="resultCount">Loading records…</span><span class="live-legend"><i></i> Shared live log</span></div>
-          <div id="recordsList" class="records-list" aria-live="polite"></div>
-          <div id="emptyState" class="empty-state" hidden>
-            <div class="empty-illustration" aria-hidden="true">✳</div>
-            <h3 id="emptyTitle">No entries yet</h3>
-            <p id="emptyText">Add the first greenhouse activity to start your shared record.</p>
-            <button id="emptyAddBtn" class="button button-primary" type="button">＋ Add first entry</button>
-          </div>
-          <div id="loadError" class="error-panel" hidden></div>
         </section>
         <footer class="app-footer"><span>Greenhouse Work Log</span><span>Private team workspace · <span id="signedInAs"></span></span></footer>
       </section>
@@ -133,14 +158,14 @@
           </div>
         </div>
         <div class="form-field">
-          <label for="entryPlace">Place <span class="required-mark">*</span></label>
-          <input id="entryPlace" type="text" maxlength="100" placeholder="e.g. Bay 5, Bay 11, Unit 1, House 2" required>
-          <small>Enter the bay, unit, house, gutter or other location.</small>
-        </div>
-        <div class="form-field">
           <label for="entryDetails">What happened? <span class="required-mark">*</span></label>
           <textarea id="entryDetails" rows="5" maxlength="5000" placeholder="Describe the activity, change, trial, observation or result…" required></textarea>
           <small>Include measurements, product names, settings or observations. Search will look inside this text too.</small>
+        </div>
+        <div class="form-field">
+          <label for="entryPlace">Place <span class="required-mark">*</span></label>
+          <input id="entryPlace" type="text" maxlength="100" placeholder="e.g. Bay 5, Bay 11, Unit 1, House 2" required>
+          <small>Enter the bay, unit, house, gutter or other location.</small>
         </div>
         <p id="entryMessage" class="form-message" role="status" aria-live="polite"></p>
         <div class="modal-actions"><button id="cancelModalBtn" class="button button-outline" type="button">Cancel</button><button id="saveEntryBtn" class="button button-primary" type="submit">Save entry <span aria-hidden="true">→</span></button></div>
@@ -159,6 +184,6 @@
 
   <script src="./config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=2" defer></script>
 </body>
 </html>

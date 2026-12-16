@@ -1,50 +1,36 @@
-const CACHE_NAME = 'greenhouse-work-log-v1';
+// Version 2: refresh the app shell while leaving database and auth traffic uncached.
 const BASE = self.registration.scope;
+const CACHE_PREFIX = 'greenhouse-work-log-';
+const CACHE_NAME = CACHE_PREFIX + 'v2';
 const APP_FILES = [
-  BASE,
-  BASE + 'index.html',
-  BASE + 'styles.css',
-  BASE + 'config.js',
-  BASE + 'app.js',
-  BASE + 'manifest.webmanifest',
-  BASE + 'assets/icon-192.png',
-  BASE + 'assets/icon-512.png',
-  BASE + 'assets/apple-touch-icon.png'
+  BASE, BASE + 'index.html', BASE + 'styles.css?v=2', BASE + 'app.js?v=2',
+  BASE + 'config.js', BASE + 'manifest.webmanifest',
+  BASE + 'assets/icon-192.png', BASE + 'assets/icon-512.png', BASE + 'assets/apple-touch-icon.png'
 ];
-
-self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_FILES)));
-  self.skipWaiting();
+const CACHEABLE = new Set(APP_FILES);
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_FILES)).then(() => self.skipWaiting()));
 });
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
-  );
-  self.clients.claim();
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
-
-self.addEventListener('fetch', (event) => {
+self.addEventListener('fetch', event => {
   const request = event.request;
-  const url = new URL(request.url);
-  // Never cache database, authentication, or other cross-origin requests.
-  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-
+  if (request.method !== 'GET' || !request.url.startsWith(BASE)) return;
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).catch(() => caches.match(BASE + 'index.html')));
     return;
   }
-
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const network = fetch(request).then((response) => {
-        if (response && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      }).catch(() => cached);
-      return cached || network;
-    })
-  );
+  if (!CACHEABLE.has(request.url)) return;
+  event.respondWith(caches.open(CACHE_NAME).then(async cache => {
+    try {
+      const response = await fetch(request);
+      if (response.ok) await cache.put(request, response.clone());
+      return response;
+    } catch (error) {
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      throw error;
+    }
+  }));
 });
